@@ -1,0 +1,3 @@
+/mnt/c/Users/shrey/Market-Data-Ingestion/build/CMakeFiles/collector.dir
+/mnt/c/Users/shrey/Market-Data-Ingestion/build/CMakeFiles/edit_cache.dir
+/mnt/c/Users/shrey/Market-Data-Ingestion/build/CMakeFiles/rebuild_cache.dir
