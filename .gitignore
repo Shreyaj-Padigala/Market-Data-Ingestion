@@ -1,0 +1,5 @@
+# Build output
+build/
+
+# Recordings and Parquet files (too large for GitHub)
+/data/
