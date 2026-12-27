@@ -23,17 +23,33 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(ixwebsocket)
 
-# Program 1: live BloFin data (Kafka and the recording come later)
-add_executable(collector
-  apps/collector.cpp
-  src/collect/blofin_client.cpp
-)
-target_include_directories(collector PRIVATE src)
-target_link_libraries(collector PRIVATE ixwebsocket)
+# Ask the compiler to warn about likely mistakes in our own code.
+# (Used only on our targets, not on downloaded libraries like IXWebSocket.)
+function(enable_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endfunction()
 
-# Ask the compiler to warn about likely mistakes.
-if(MSVC)
-  target_compile_options(collector PRIVATE /W4)
-else()
-  target_compile_options(collector PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+# Shared code, built once and used by both programs.
+add_library(market_data STATIC
+  src/collect/blofin_client.cpp
+  src/collect/recording.cpp
+)
+# PUBLIC: programs that link market_data also get these include folders and IXWebSocket,
+# because our headers (like blofin_client.hpp) include them.
+target_include_directories(market_data PUBLIC src)
+target_link_libraries(market_data PUBLIC ixwebsocket)
+enable_warnings(market_data)
+
+# Program 1: saves live BloFin data to a recording (Kafka comes later)
+add_executable(collector apps/collector.cpp)
+target_link_libraries(collector PRIVATE market_data)
+enable_warnings(collector)
+
+# Program 2: prints a summary of a recording
+add_executable(recording_info apps/recording_info.cpp)
+target_link_libraries(recording_info PRIVATE market_data)
+enable_warnings(recording_info)
