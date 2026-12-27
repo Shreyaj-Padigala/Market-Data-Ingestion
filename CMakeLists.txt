@@ -53,3 +53,28 @@ enable_warnings(collector)
 add_executable(recording_info apps/recording_info.cpp)
 target_link_libraries(recording_info PRIVATE market_data)
 enable_warnings(recording_info)
+
+# ---------- Tests ----------
+
+# Download GoogleTest, the library we use to write tests.
+set(INSTALL_GTEST OFF)
+FetchContent_Declare(
+  googletest
+  GIT_REPOSITORY https://github.com/google/googletest.git
+  GIT_TAG v1.15.2
+  GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(googletest)
+
+enable_testing()  # Lets the ctest command find our tests.
+
+add_executable(recording_test tests/recording_test.cpp)
+target_link_libraries(recording_test PRIVATE market_data GTest::gtest_main)
+# Tells the test where to find the files in tests/data/.
+target_compile_definitions(recording_test PRIVATE
+  TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+)
+enable_warnings(recording_test)
+
+include(GoogleTest)
+gtest_discover_tests(recording_test)
