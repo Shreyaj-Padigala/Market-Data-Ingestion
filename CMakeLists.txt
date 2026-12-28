@@ -32,6 +32,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(simdjson)
 
+# Find the system's thread library, which std::jthread needs.
+find_package(Threads REQUIRED)
+
 # Ask the compiler to warn about likely mistakes in our own code.
 # (Used only on our targets, not on downloaded libraries like IXWebSocket.)
 function(enable_warnings target)
@@ -42,17 +45,18 @@ function(enable_warnings target)
   endif()
 endfunction()
 
-# Shared code, built once and used by both programs.
+# Shared code, built once and used by all the programs and tests.
 add_library(market_data STATIC
   src/clean/parse_number.cpp
   src/clean/parser.cpp
+  src/clean/parser_pool.cpp
   src/collect/blofin_client.cpp
   src/collect/recording.cpp
 )
 # PUBLIC: programs that link market_data also get these include folders and libraries,
 # because our headers (like blofin_client.hpp) include them.
 target_include_directories(market_data PUBLIC src)
-target_link_libraries(market_data PUBLIC ixwebsocket simdjson::simdjson)
+target_link_libraries(market_data PUBLIC ixwebsocket simdjson::simdjson Threads::Threads)
 enable_warnings(market_data)
 
 # Program 1: saves live BloFin data to a recording (Kafka comes later)
@@ -64,6 +68,12 @@ enable_warnings(collector)
 add_executable(recording_info apps/recording_info.cpp)
 target_link_libraries(recording_info PRIVATE market_data)
 enable_warnings(recording_info)
+
+# Program 3: measures how fast the parser is with different numbers of threads.
+# It's built with everything else, so CI checks that it compiles, but only you run it.
+add_executable(parser_bench bench/parser_bench.cpp)
+target_link_libraries(parser_bench PRIVATE market_data)
+enable_warnings(parser_bench)
 
 # ---------- Tests ----------
 
@@ -98,7 +108,16 @@ target_compile_definitions(parser_test PRIVATE
 )
 enable_warnings(parser_test)
 
+add_executable(parser_pool_test tests/parser_pool_test.cpp)
+target_link_libraries(parser_pool_test PRIVATE market_data GTest::gtest_main)
+target_compile_definitions(parser_pool_test PRIVATE
+  TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+)
+enable_warnings(parser_pool_test)
+
 include(GoogleTest)
 gtest_discover_tests(recording_test)
 gtest_discover_tests(parse_number_test)
 gtest_discover_tests(parser_test)
+# If a pool hangs, stop the test after 2 minutes and report it as failed.
+gtest_discover_tests(parser_pool_test PROPERTIES TIMEOUT 120)
