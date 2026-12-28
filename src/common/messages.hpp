@@ -51,4 +51,7 @@ struct Ticker {
     std::int64_t best_ask_price = 0;  // The lowest price a seller accepts.
     std::int64_t best_ask_size = 0;
     std::int64_t exchange_time_ms = 0;
+
+    // Lets us write a == b. The compiler compares every field for us.
+    bool operator==(const Ticker&) const = default;
 };
