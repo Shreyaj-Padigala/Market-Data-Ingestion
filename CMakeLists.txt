@@ -47,6 +47,8 @@ endfunction()
 
 # Shared code, built once and used by all the programs and tests.
 add_library(market_data STATIC
+  src/clean/cleaner.cpp
+  src/clean/order_book.cpp
   src/clean/parse_number.cpp
   src/clean/parser.cpp
   src/clean/parser_pool.cpp
@@ -74,6 +76,16 @@ enable_warnings(recording_info)
 add_executable(parser_bench bench/parser_bench.cpp)
 target_link_libraries(parser_bench PRIVATE market_data)
 enable_warnings(parser_bench)
+
+# Program 4: cleans recordings and prints what was accepted, rejected and suspicious.
+add_executable(clean_report apps/clean_report.cpp)
+target_link_libraries(clean_report PRIVATE market_data)
+enable_warnings(clean_report)
+
+# Program 5: measures how fast the cleaner is, alone and together with the parser.
+add_executable(cleaner_bench bench/cleaner_bench.cpp)
+target_link_libraries(cleaner_bench PRIVATE market_data)
+enable_warnings(cleaner_bench)
 
 # ---------- Tests ----------
 
@@ -115,9 +127,19 @@ target_compile_definitions(parser_pool_test PRIVATE
 )
 enable_warnings(parser_pool_test)
 
+add_executable(order_book_test tests/order_book_test.cpp)
+target_link_libraries(order_book_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(order_book_test)
+
+add_executable(cleaner_test tests/cleaner_test.cpp)
+target_link_libraries(cleaner_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(cleaner_test)
+
 include(GoogleTest)
 gtest_discover_tests(recording_test)
 gtest_discover_tests(parse_number_test)
 gtest_discover_tests(parser_test)
+gtest_discover_tests(order_book_test)
+gtest_discover_tests(cleaner_test)
 # If a pool hangs, stop the test after 2 minutes and report it as failed.
 gtest_discover_tests(parser_pool_test PROPERTIES TIMEOUT 120)
