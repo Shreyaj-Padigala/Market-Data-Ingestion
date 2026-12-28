@@ -23,6 +23,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(ixwebsocket)
 
+# Download simdjson, the library that reads JSON.
+FetchContent_Declare(
+  simdjson
+  GIT_REPOSITORY https://github.com/simdjson/simdjson.git
+  GIT_TAG v5.6.0
+  GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(simdjson)
+
 # Ask the compiler to warn about likely mistakes in our own code.
 # (Used only on our targets, not on downloaded libraries like IXWebSocket.)
 function(enable_warnings target)
@@ -35,13 +44,15 @@ endfunction()
 
 # Shared code, built once and used by both programs.
 add_library(market_data STATIC
+  src/clean/parse_number.cpp
+  src/clean/parser.cpp
   src/collect/blofin_client.cpp
   src/collect/recording.cpp
 )
-# PUBLIC: programs that link market_data also get these include folders and IXWebSocket,
+# PUBLIC: programs that link market_data also get these include folders and libraries,
 # because our headers (like blofin_client.hpp) include them.
 target_include_directories(market_data PUBLIC src)
-target_link_libraries(market_data PUBLIC ixwebsocket)
+target_link_libraries(market_data PUBLIC ixwebsocket simdjson::simdjson)
 enable_warnings(market_data)
 
 # Program 1: saves live BloFin data to a recording (Kafka comes later)
@@ -76,5 +87,18 @@ target_compile_definitions(recording_test PRIVATE
 )
 enable_warnings(recording_test)
 
+add_executable(parse_number_test tests/parse_number_test.cpp)
+target_link_libraries(parse_number_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(parse_number_test)
+
+add_executable(parser_test tests/parser_test.cpp)
+target_link_libraries(parser_test PRIVATE market_data GTest::gtest_main)
+target_compile_definitions(parser_test PRIVATE
+  TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+)
+enable_warnings(parser_test)
+
 include(GoogleTest)
 gtest_discover_tests(recording_test)
+gtest_discover_tests(parse_number_test)
+gtest_discover_tests(parser_test)
