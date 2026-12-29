@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,29 @@ public:
     // Throws std::runtime_error if it didn't work. Then the old committed offset still counts.
     void commit(std::int64_t last_offset);
 
+    // Tells Kafka that after a restart, the group must continue AT `offset`, so that message is
+    // read again. (commit() continues one after it.) `offset` can be 0.
+    // Waits at most `max_wait`. Returns false if Kafka didn't confirm it. Then the old committed
+    // offset probably still counts, and you can try again. See problem() for the reason.
+    // Throws std::runtime_error if that message hasn't been read yet.
+    bool commit_restart_at(std::int64_t offset, std::chrono::milliseconds max_wait);
+
+    // The offset we expect to read next. Before the first read_batch(), it's where we start.
+    std::int64_t next_offset() const { return next_offset_; }
+
+    // Ignores the committed offset, and starts at the oldest message in Kafka instead.
+    // Call it before the first read_batch(). It doesn't change what's committed.
+    // Throws std::runtime_error if that didn't work.
+    void start_at_oldest();
+
+    // Asks Kafka where the topic ends: one after its newest message.
+    // Returns std::nullopt if Kafka doesn't answer within `max_wait`.
+    std::optional<std::int64_t> end_offset(std::chrono::milliseconds max_wait);
+
+    // How many messages in Kafka we haven't read yet, as far as we know. It doesn't ask Kafka,
+    // so it's quick, but it can be too low while Kafka is down.
+    std::int64_t waiting() const;
+
     // How many messages Kafka deleted before we could read them, because they got too old or
     // took too much space. Should always be 0. If it isn't, get them from the recordings.
     std::uint64_t missed() const { return missed_; }
@@ -66,9 +90,14 @@ private:
     // connection. It's the same thread, so problem_ doesn't need a mutex here.
     void event_cb(RdKafka::Event& event) override;
 
+    // Starts reading at next_offset_.
+    void start_reading();
+
     std::string topic_;
     std::unique_ptr<RdKafka::KafkaConsumer> consumer_;
     std::int64_t next_offset_ = 0;  // The offset we expect to read next.
+    std::int64_t oldest_ = 0;       // The oldest message in Kafka when we connected.
+    std::int64_t end_ = 0;          // Where the topic ended when we last asked.
     std::uint64_t missed_ = 0;
     std::string problem_;
 };

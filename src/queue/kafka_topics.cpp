@@ -34,6 +34,8 @@ using Options = std::unique_ptr<rd_kafka_AdminOptions_t, FreeWith<rd_kafka_Admin
 using Answer = std::unique_ptr<rd_kafka_event_t, FreeWith<rd_kafka_event_destroy>>;
 using NewTopic = std::unique_ptr<rd_kafka_NewTopic_t, FreeWith<rd_kafka_NewTopic_destroy>>;
 using OldTopic = std::unique_ptr<rd_kafka_DeleteTopic_t, FreeWith<rd_kafka_DeleteTopic_destroy>>;
+using TopicNames =
+    std::unique_ptr<rd_kafka_TopicCollection_t, FreeWith<rd_kafka_TopicCollection_destroy>>;
 using TopicHandle = std::unique_ptr<rd_kafka_topic_t, FreeWith<rd_kafka_topic_destroy>>;
 
 // Prepares a connection. This doesn't contact Kafka yet, so it works even if Kafka is down.
@@ -186,6 +188,44 @@ void delete_topic(const std::string& brokers, const std::string& topic,
             throw std::runtime_error(action + ": " + rd_kafka_err2str(result));
         }
     }
+}
+
+KafkaIds kafka_ids(const std::string& brokers, const std::string& topic,
+                   std::chrono::milliseconds max_wait) {
+    const auto deadline = Clock::now() + max_wait;
+    const std::string action = "Can't get the ID of Kafka topic " + topic;
+    const Connection connection = connect(brokers);
+
+    const char* names[] = {topic.c_str()};
+    const TopicNames topics(rd_kafka_TopicCollection_of_topic_names(names, 1));
+    const Options options =
+        make_options(connection.get(), RD_KAFKA_ADMIN_OP_DESCRIBETOPICS, ms_left(deadline));
+    const AnswerQueue queue(rd_kafka_queue_new(connection.get()));
+    rd_kafka_DescribeTopics(connection.get(), topics.get(), options.get(), queue.get());
+    const Answer answer = wait_for_answer(queue.get(), action);
+
+    std::size_t count = 0;
+    const auto* results = rd_kafka_DescribeTopics_result_topics(
+        rd_kafka_event_DescribeTopics_result(answer.get()), &count);
+    if (count != 1) throw std::runtime_error(action + ": unexpected answer from Kafka");
+    const rd_kafka_error_t* error = rd_kafka_TopicDescription_error(results[0]);
+    if (rd_kafka_error_code(error) != RD_KAFKA_RESP_ERR_NO_ERROR) {
+        throw std::runtime_error(action + ": " + rd_kafka_error_string(error));
+    }
+
+    KafkaIds ids;
+    // These two return null if something is wrong, and a string can't be made from that.
+    const char* topic_id =
+        rd_kafka_Uuid_base64str(rd_kafka_TopicDescription_topic_id(results[0]));
+    if (topic_id != nullptr) ids.topic = topic_id;
+    if (char* cluster = rd_kafka_clusterid(connection.get(), ms_left(deadline))) {
+        ids.cluster = cluster;
+        rd_kafka_mem_free(connection.get(), cluster);
+    }
+    if (ids.topic.empty() || ids.cluster.empty()) {
+        throw std::runtime_error(action + ": Kafka didn't send one");
+    }
+    return ids;
 }
 
 // ---------- TemporaryTopic ----------

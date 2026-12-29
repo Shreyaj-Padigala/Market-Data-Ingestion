@@ -5,6 +5,7 @@
 #include <charconv>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -252,8 +253,8 @@ void ParquetWriter::clean_up_unfinished() {
     for (const fs::path& entry : entries) {
         const std::string file_name = entry.filename().string();
 
-        // A list or manifest that never got its real name.
-        if (!range_before(file_name, ".pending.tmp").empty() ||
+        // A list, manifest or source that never got its real name.
+        if (file_name == "source.tmp" || !range_before(file_name, ".pending.tmp").empty() ||
             !range_before(file_name, ".json.tmp").empty()) {
             remove(entry);
             continue;
@@ -296,6 +297,29 @@ void ParquetWriter::find_last_offset() {
         if (range.empty()) continue;
         const std::int64_t last = *last_offset_in(range);
         last_offset_ = std::max(last_offset_.value_or(last), last);
+    }
+}
+
+void ParquetWriter::check_source(std::string_view source) {
+    const fs::path path = manifests_ / "source";
+    if (!fs::exists(path)) {
+        if (last_offset_) {
+            throw std::runtime_error(std::format(
+                "{} already holds data, but doesn't say where it came from. Use another folder",
+                output_.string()));
+        }
+        save_text(path, source, before_step_);
+        return;
+    }
+
+    std::ifstream file(path, std::ios::binary);
+    const std::string saved{std::istreambuf_iterator<char>(file), {}};
+    if (!file) throw std::runtime_error("Can't read " + path.string());
+    if (saved != source) {
+        throw std::runtime_error(std::format(
+            "{} holds data from another source, so nothing was saved.\nThe folder has:\n{}\n"
+            "But now we have:\n{}",
+            output_.string(), saved, source));
     }
 }
 

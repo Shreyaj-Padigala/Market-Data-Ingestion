@@ -311,6 +311,44 @@ TEST(RowCollectorTest, AParseErrorHasNoExchangeTimeOrSeqId) {
     EXPECT_EQ(numbers(events, "seq_id"), Numbers{std::nullopt});
 }
 
+TEST(RowCollectorTest, MissedMessagesAreOneEventBeforeTheNextMessage) {
+    Stream stream;
+    stream.add(make_snapshot(1, {{100, 5}}, {{200, 7}}));
+    stream.cleaner.messages_are_missing();
+    stream.collector.messages_are_missing();
+    stream.next_offset = 50;
+    // It fits the snapshot, but we don't trust the book anymore, so it has no other rows.
+    stream.add(make_update(1, 2, {{110, 1}}, {}));
+    stream.add(make_snapshot(9, {{130, 5}}, {{200, 7}}));
+
+    const BatchPart part = stream.finish_one_part();
+    const arrow::Table& events = part.table(TableId::events);
+    EXPECT_EQ(texts(events, "type"), (Texts{"snapshot", "missed_messages", "snapshot"}));
+    EXPECT_EQ(numbers(events, "message_offset"), (Numbers{0, 50, 51}));
+    EXPECT_EQ(times(events, "exchange_time"),
+              (Numbers{kExchangeMs, std::nullopt, kExchangeMs}));
+    EXPECT_EQ(numbers(events, "seq_id"), (Numbers{1, std::nullopt, 9}));
+    EXPECT_EQ(numbers(part.table(TableId::quotes), "message_offset"), (Numbers{0, 51}));
+    EXPECT_EQ(numbers(part.table(TableId::book_levels), "message_offset"),
+              (Numbers{0, 0, 51, 51}));
+}
+
+// The message after the hole can itself be the snapshot that ends it. The order of the two
+// events matters: the last one says that the book is fine.
+TEST(RowCollectorTest, MissedMessagesComeBeforeASnapshotInTheSameMessage) {
+    Stream stream;
+    stream.cleaner.messages_are_missing();
+    stream.collector.messages_are_missing();
+    EXPECT_TRUE(stream.collector.finish().empty());  // It waits for a message, also here.
+    stream.add(make_snapshot(1, {{100, 5}}, {{200, 7}}), kMidnight);
+
+    const BatchPart part = stream.finish_one_part();
+    const arrow::Table& events = part.table(TableId::events);
+    EXPECT_EQ(texts(events, "type"), (Texts{"missed_messages", "snapshot"}));
+    EXPECT_EQ(times(events, "arrival_time"), (Numbers{kMidnight, kMidnight}));
+    EXPECT_EQ(part.table(TableId::quotes).num_rows(), 1);
+}
+
 // ---------- Batches and parts ----------
 
 TEST(RowCollectorTest, MessagesWithoutRowsStillCountAndGiveEmptyTables) {

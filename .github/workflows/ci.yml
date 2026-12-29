@@ -46,6 +46,13 @@ jobs:
           REQUIRE_KAFKA: "1"  # If Kafka isn't running, fail instead of skipping its tests.
         run: ctest --test-dir build --output-on-failure
 
+      # The real programs, stopped with kill -9 at random moments. The recording is made here,
+      # because our real ones aren't on GitHub.
+      - name: Crash test
+        run: |
+          python3 scripts/make_recording.py crash.txt 20000
+          bash scripts/crash_test.sh build crash.txt 10
+
       # Helps to find out why Kafka didn't start, or why a test failed.
       - name: Show Kafka's log if something failed
         if: failure()
