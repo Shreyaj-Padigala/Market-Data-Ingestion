@@ -18,7 +18,7 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev zlib1g-dev
+          sudo apt-get install -y libssl-dev zlib1g-dev librdkafka-dev
 
       - name: Set up the build
         run: cmake -S . -B build
@@ -26,5 +26,17 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      # The same Kafka as on our own computers. It starts after the build, so they don't slow
+      # each other down.
+      - name: Start Kafka
+        run: docker compose up -d --wait --wait-timeout 180
+
       - name: Run the tests
+        env:
+          REQUIRE_KAFKA: "1"  # If Kafka isn't running, fail instead of skipping its tests.
         run: ctest --test-dir build --output-on-failure
+
+      # Helps to find out why Kafka didn't start, or why a test failed.
+      - name: Show Kafka's log if something failed
+        if: failure()
+        run: docker compose logs --tail 200

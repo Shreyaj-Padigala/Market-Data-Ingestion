@@ -1,0 +1,90 @@
+# Runs one Kafka server on this computer, for development.
+#
+#   docker compose up -d --wait   Start it, and wait until it's healthy.
+#   docker compose stop           Stop it. The messages are kept.
+#   docker compose down           Remove the container. The messages are still kept.
+#   docker compose down -v        Remove the messages too!
+
+services:
+  kafka:
+    image: apache/kafka:4.3.2  # An exact version, so it never changes by surprise.
+    container_name: market-data-kafka
+
+    # Start again by itself when Docker starts, or after a crash. WSL shuts down when nothing
+    # uses it, and that stops Kafka too. After "docker compose stop" it stays stopped.
+    restart: unless-stopped
+
+    # 127.0.0.1 means only programs on this computer can connect.
+    # Without it, Docker would open the port to the whole network.
+    ports:
+      - "127.0.0.1:9092:9092"
+
+    environment:
+      # --- One server, no ZooKeeper ---
+      # A broker stores messages. A controller keeps track of topics and brokers, which used
+      # to be ZooKeeper's job. Our single server does both.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+
+      # --- Connections ---
+      # Port 9092 is for our programs. Port 9093 is for the controller, and isn't published.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # After the first contact, Kafka tells each program to use this address.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+
+      # --- Topics ---
+      # Our programs create topics themselves, with exactly one partition. If Kafka created
+      # them automatically, a typing mistake would quietly become a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Kafka saves committed offsets in a topic of its own, and wants 3 copies on 3 servers.
+      # We only have one server, so 1 copy is the most we can have.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+      # --- Storage limits (for each partition) ---
+      # Old messages are deleted after 7 days, or above 2 GiB, whichever comes first.
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_BYTES: 2147483648
+      # A partition is stored as a row of files, and Kafka only deletes whole files.
+      # Files of 128 MiB (instead of 1 GiB) keep the real size close to the limit.
+      KAFKA_LOG_SEGMENT_BYTES: 134217728
+
+      # Where messages are stored inside the container. It's the volume below.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+
+      # Memory for Java, which Kafka runs on. The default is 1 GB.
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+
+    # The container is stopped if it uses more memory than this.
+    mem_limit: 1g
+
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+    # The image has two more folders that we don't use. Keeping them in memory stops Docker
+    # from leaving two empty volumes behind every time the container is replaced.
+    tmpfs:
+      - /etc/kafka/secrets
+      - /mnt/shared/config
+
+    # Kafka counts as healthy when it answers a real request, not just when it has started.
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 > /dev/null 2>&1"]
+      start_period: 60s   # While starting up, failures don't count...
+      start_interval: 5s  # ...and we check often.
+      interval: 30s       # After that, we check every 30 seconds.
+      timeout: 30s        # Each check starts Java, which is slow on a busy computer.
+      retries: 3
+
+    # The text Kafka prints (docker compose logs) is limited too: at most 3 files of 10 MB.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+# The volume is separate from the container, so the messages survive when it's replaced.
+volumes:
+  kafka-data:
