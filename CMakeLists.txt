@@ -66,9 +66,11 @@ add_library(market_data STATIC
   src/clean/parser_pool.cpp
   src/collect/blofin_client.cpp
   src/collect/recording.cpp
+  src/process/processor.cpp
   src/queue/kafka_consumer.cpp
   src/queue/kafka_producer.cpp
   src/queue/kafka_topics.cpp
+  src/store/parquet_reader.cpp
   src/store/parquet_writer.cpp
   src/store/row_collector.cpp
 )
@@ -115,6 +117,21 @@ enable_warnings(kafka_check)
 add_executable(recording_to_parquet apps/recording_to_parquet.cpp)
 target_link_libraries(recording_to_parquet PRIVATE market_data)
 enable_warnings(recording_to_parquet)
+
+# Program 8: reads messages from Kafka, cleans them, and saves them as Parquet files.
+add_executable(processor apps/processor.cpp)
+target_link_libraries(processor PRIVATE market_data)
+enable_warnings(processor)
+
+# Program 9: checks that two folders with Parquet files hold exactly the same rows.
+add_executable(compare_parquet apps/compare_parquet.cpp)
+target_link_libraries(compare_parquet PRIVATE market_data)
+enable_warnings(compare_parquet)
+
+# Program 10: sends a recording to a Kafka topic, for tests and benchmarks.
+add_executable(replayer apps/replayer.cpp)
+target_link_libraries(replayer PRIVATE market_data)
+enable_warnings(replayer)
 
 # ---------- Tests ----------
 
@@ -172,6 +189,10 @@ add_executable(parquet_writer_test tests/parquet_writer_test.cpp)
 target_link_libraries(parquet_writer_test PRIVATE market_data GTest::gtest_main)
 enable_warnings(parquet_writer_test)
 
+add_executable(parquet_reader_test tests/parquet_reader_test.cpp)
+target_link_libraries(parquet_reader_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(parquet_reader_test)
+
 # These tests check what happens when Kafka is down, so they don't need it.
 add_executable(kafka_producer_test tests/kafka_producer_test.cpp)
 target_link_libraries(kafka_producer_test PRIVATE market_data GTest::gtest_main)
@@ -182,6 +203,11 @@ add_executable(kafka_test tests/kafka_test.cpp)
 target_link_libraries(kafka_test PRIVATE market_data GTest::gtest_main)
 enable_warnings(kafka_test)
 
+# These need a running Kafka too.
+add_executable(processor_test tests/processor_test.cpp)
+target_link_libraries(processor_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(processor_test)
+
 include(GoogleTest)
 gtest_discover_tests(recording_test)
 gtest_discover_tests(parse_number_test)
@@ -190,7 +216,9 @@ gtest_discover_tests(order_book_test)
 gtest_discover_tests(cleaner_test)
 gtest_discover_tests(row_collector_test)
 gtest_discover_tests(parquet_writer_test PROPERTIES TIMEOUT 120)
+gtest_discover_tests(parquet_reader_test)
 gtest_discover_tests(kafka_producer_test PROPERTIES TIMEOUT 120)
 gtest_discover_tests(kafka_test PROPERTIES TIMEOUT 120)
+gtest_discover_tests(processor_test PROPERTIES TIMEOUT 120)
 # If a pool hangs, stop the test after 2 minutes and report it as failed.
 gtest_discover_tests(parser_pool_test PROPERTIES TIMEOUT 120)

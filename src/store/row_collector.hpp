@@ -81,6 +81,11 @@ public:
     void add(std::int64_t offset, const ParsedMessage& message, const CleanResult& result,
              const Cleaner& cleaner);
 
+    // Stores a "missed_messages" event with the next message that's added, before its own rows.
+    // It means: something is missing just before this message, or we couldn't rebuild the book.
+    // Call it together with cleaner.messages_are_missing(), before cleaner.process().
+    void messages_are_missing() { missing_before_next_ = true; }
+
     // How many messages were added since the last finish().
     std::size_t messages() const { return messages_; }
 
@@ -122,5 +127,6 @@ private:
 
     std::optional<std::int64_t> last_offset_;  // Empty until the first message.
     std::size_t messages_ = 0;
+    bool missing_before_next_ = false;  // Set by messages_are_missing().
     std::optional<Quote> last_quote_;  // The last quote we stored. Empty until the first one.
 };

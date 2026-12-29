@@ -24,6 +24,7 @@ struct SavedFile {
 //   _manifests/000000000000-000000049999.json      This batch is complete.
 //   _manifests/000000000000-000000049999.pending   This batch was started. Lists its files.
 //   _manifests/lock                                Stops two writers from using one folder.
+//   _manifests/source                              Where the messages came from, if we know.
 //
 // The numbers are the first and last message offset. The zeros in front make the names sort
 // in the right order. Pandas ignores names that start with "_" or ".".
@@ -63,6 +64,13 @@ public:
     // The last offset of the newest complete batch, or std::nullopt if there is none.
     // After a restart, continue with the message after this one.
     std::optional<std::int64_t> last_offset() const { return last_offset_; }
+
+    // Makes sure that this folder only ever holds messages from one source. `source` can be any
+    // text that describes it. The first time, the text is saved in the folder. After that, it
+    // must be exactly the same. Call this before save().
+    // Throws std::runtime_error if the text is different, or if the folder already has batches
+    // but no source, because then we can't know where they came from. Nothing changes then.
+    void check_source(std::string_view source);
 
     // The leftover files that the constructor deleted.
     const std::vector<std::filesystem::path>& removed_files() const { return removed_files_; }

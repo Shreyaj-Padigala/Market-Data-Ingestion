@@ -185,6 +185,67 @@ TEST_F(NeedsKafka, CantCommitAMessageThatWasntRead) {
     EXPECT_NO_THROW(consumer.commit(4));
 }
 
+TEST_F(NeedsKafka, CommitRestartAtReadsThatMessageAgain) {
+    send_messages(topic(), 100);
+    {
+        KafkaConsumer consumer(kBrokers, topic(), "group");
+        expect_messages(consumer.read_batch(80, kLongWait), 0, 80);
+        EXPECT_TRUE(consumer.commit_restart_at(30, kLongWait)) << consumer.problem();
+    }
+    KafkaConsumer consumer(kBrokers, topic(), "group");
+    EXPECT_EQ(consumer.next_offset(), 30);  // commit(30) would give 31.
+    expect_messages(consumer.read_batch(70, kLongWait), 30, 100);
+}
+
+TEST_F(NeedsKafka, CommitRestartAtWorksForOffsetZero) {
+    send_messages(topic(), 10);
+    {
+        KafkaConsumer consumer(kBrokers, topic(), "group");
+        expect_messages(consumer.read_batch(10, kLongWait), 0, 10);
+        consumer.commit(5);  // So that 0 can't just come from a group without a commit.
+        EXPECT_TRUE(consumer.commit_restart_at(0, kLongWait)) << consumer.problem();
+    }
+    KafkaConsumer consumer(kBrokers, topic(), "group");
+    expect_messages(consumer.read_batch(10, kLongWait), 0, 10);
+}
+
+TEST_F(NeedsKafka, CantRestartAtAMessageThatWasntRead) {
+    send_messages(topic(), 10);
+    KafkaConsumer consumer(kBrokers, topic(), "group");
+    expect_messages(consumer.read_batch(5, kLongWait), 0, 5);
+    EXPECT_THROW(consumer.commit_restart_at(5, kLongWait), std::runtime_error);
+    EXPECT_THROW(consumer.commit_restart_at(-1, kLongWait), std::runtime_error);
+    EXPECT_TRUE(consumer.commit_restart_at(4, kLongWait)) << consumer.problem();
+}
+
+TEST_F(NeedsKafka, StartAtOldestIgnoresTheCommittedOffset) {
+    send_messages(topic(), 100);
+    {
+        KafkaConsumer consumer(kBrokers, topic(), "group");
+        expect_messages(consumer.read_batch(100, kLongWait), 0, 100);
+        consumer.commit(49);
+    }
+    KafkaConsumer consumer(kBrokers, topic(), "group");
+    ASSERT_EQ(consumer.next_offset(), 50);
+    // Give librdkafka time to fetch message 50 and later. We must not get those first.
+    std::this_thread::sleep_for(1s);
+    consumer.start_at_oldest();
+    expect_messages(consumer.read_batch(100, kLongWait), 0, 100);
+    EXPECT_EQ(consumer.missed(), 0u);
+}
+
+TEST_F(NeedsKafka, KnowsWhereTheTopicEndsAndHowManyAreWaiting) {
+    send_messages(topic(), 10);
+    KafkaConsumer consumer(kBrokers, topic(), "group");
+    EXPECT_EQ(consumer.waiting(), 10);
+    expect_messages(consumer.read_batch(4, kLongWait), 0, 4);
+    EXPECT_EQ(consumer.waiting(), 6);
+
+    send_messages(topic(), 5);  // The end moves while we're reading.
+    EXPECT_EQ(consumer.end_offset(kLongWait), 15);
+    EXPECT_EQ(consumer.waiting(), 11);
+}
+
 // ---------- Topics ----------
 
 TEST_F(NeedsKafka, CreatingATopicTwiceKeepsItsMessages) {
@@ -242,6 +303,42 @@ TEST_F(NeedsKafka, TemporaryTopicIsDeletedAfterAnException) {
     } catch (const std::runtime_error&) {
     }
     EXPECT_THROW(delete_topic(kBrokers, name, kLongWait), std::runtime_error);  // Already gone.
+}
+
+TEST_F(NeedsKafka, IdsStayTheSameButEveryTopicHasItsOwn) {
+    const KafkaIds first = kafka_ids(kBrokers, topic(), kLongWait);
+    const KafkaIds again = kafka_ids(kBrokers, topic(), kLongWait);
+    EXPECT_FALSE(first.cluster.empty());
+    EXPECT_FALSE(first.topic.empty());
+    EXPECT_EQ(first.cluster, again.cluster);
+    EXPECT_EQ(first.topic, again.topic);
+
+    const TemporaryTopic other(kBrokers, "test");
+    const KafkaIds others = kafka_ids(kBrokers, other.name(), kLongWait);
+    EXPECT_EQ(first.cluster, others.cluster);
+    EXPECT_NE(first.topic, others.topic);
+}
+
+TEST_F(NeedsKafka, ARecreatedTopicGetsANewId) {
+    const std::string old_id = kafka_ids(kBrokers, topic(), kLongWait).topic;
+    delete_topic(kBrokers, topic(), kLongWait);
+
+    // Kafka can take a moment to really delete it, so try for a while.
+    std::string new_id = old_id;
+    const auto deadline = std::chrono::steady_clock::now() + kLongWait;
+    while (new_id == old_id && std::chrono::steady_clock::now() < deadline) {
+        try {
+            create_topic(kBrokers, topic(), 2s);
+            new_id = kafka_ids(kBrokers, topic(), 2s).topic;
+        } catch (const std::runtime_error&) {
+        }
+        std::this_thread::sleep_for(100ms);
+    }
+    EXPECT_NE(new_id, old_id);
+}
+
+TEST_F(NeedsKafka, IdsOfAMissingTopicThrow) {
+    EXPECT_THROW(kafka_ids(kBrokers, "tmp-does-not-exist", kLongWait), std::runtime_error);
 }
 
 TEST_F(NeedsKafka, ReadingAMissingTopicThrows) {

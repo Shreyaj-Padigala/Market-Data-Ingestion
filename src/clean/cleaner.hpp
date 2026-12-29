@@ -129,6 +129,15 @@ public:
     // Copy anything you need to keep longer.
     const CleanResult& process(std::int64_t arrival_us, const ParsedMessage& message);
 
+    // Remembers a trade that was accepted before this program started, so that it's still
+    // rejected if it comes again. After a restart, call it for each saved trade, oldest first,
+    // before the first process(). It doesn't change the counts.
+    void remember_trade(std::int64_t trade_id) { trade_ids_.add(trade_id); }
+
+    // Call this if messages are missing before the next one. We can't know what was in them, so
+    // the book isn't trusted until the next snapshot, even if the next update seems to fit.
+    void messages_are_missing();
+
     // Only trust the book while book_in_sync() is true. After a gap or a crossed book,
     // it keeps its old prices until the next snapshot, but they may be wrong.
     const OrderBook& book() const { return book_; }

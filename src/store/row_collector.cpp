@@ -197,6 +197,11 @@ void RowCollector::add(std::int64_t offset, const ParsedMessage& message,
     last_offset_ = offset;
     ++messages_;
 
+    if (missing_before_next_) {
+        add_event(offset, result.arrival_us, std::nullopt, "missed_messages", std::nullopt);
+        missing_before_next_ = false;
+    }
+
     switch (message.type) {
         case MessageType::book:
             add_book(offset, message.book, result);

@@ -404,6 +404,63 @@ TEST_F(ParquetWriterTest, ADamagedListDeletesNothing) {
     }
 }
 
+// ---------- Where the messages came from ----------
+
+TEST_F(ParquetWriterTest, RemembersItsSourceAndRefusesAnother) {
+    {
+        ParquetWriter writer(output_);
+        writer.check_source("topic: a\n");
+        writer.save(first_);
+    }
+    const auto before = all_files(output_);
+    EXPECT_EQ(before.at("_manifests/source"), "topic: a\n");
+
+    ParquetWriter writer(output_);
+    EXPECT_NO_THROW(writer.check_source("topic: a\n"));
+    try {
+        writer.check_source("topic: b\n");
+        ADD_FAILURE() << "It accepted another source";
+    } catch (const std::runtime_error& e) {
+        // The message must show both, so you can see what's different.
+        const std::string text = e.what();
+        EXPECT_NE(text.find("topic: a"), std::string::npos) << text;
+        EXPECT_NE(text.find("topic: b"), std::string::npos) << text;
+    }
+    EXPECT_EQ(all_files(output_), before);
+}
+
+TEST_F(ParquetWriterTest, RefusesDataWithoutASource) {
+    save_batches(output_, false);
+    const auto before = all_files(output_);
+    ParquetWriter writer(output_);
+    EXPECT_THROW(writer.check_source("topic: a\n"), std::runtime_error);
+    EXPECT_EQ(all_files(output_), before);
+}
+
+TEST_F(ParquetWriterTest, ACrashWhileSavingTheSourceIsHarmless) {
+    std::size_t crashes = 0;
+    while (true) {
+        const fs::path output = folder_ / ("source" + std::to_string(crashes));
+        fs::create_directories(output / "_manifests");
+        const int exit_code = run_in_child([&] {
+            ParquetWriter writer(output, stop_before(crashes));
+            writer.check_source("topic: a\n");
+        });
+
+        ParquetWriter writer(output);
+        EXPECT_NO_THROW(writer.check_source("topic: a\n"));
+        EXPECT_EQ(all_files(output), (std::map<std::string, std::string>{
+                                         {"_manifests/lock", ""},
+                                         {"_manifests/source", "topic: a\n"}}));
+        if (exit_code != kStopped) {
+            EXPECT_EQ(exit_code, 0);
+            break;  // It finished before the stop.
+        }
+        ++crashes;
+    }
+    EXPECT_EQ(crashes, 5u);  // Create, write, flush, rename, and flush the folder.
+}
+
 // ---------- Failed writes ----------
 
 // Like the crash test, but each step fails with an error, and the program keeps running.

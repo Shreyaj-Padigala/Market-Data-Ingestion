@@ -21,6 +21,17 @@ void create_topic(const std::string& brokers, const std::string& topic,
 void delete_topic(const std::string& brokers, const std::string& topic,
                   std::chrono::milliseconds max_wait);
 
+// Two IDs that Kafka makes up itself, so they're different even if the names are the same.
+struct KafkaIds {
+    std::string cluster;  // One Kafka installation. It's new if Kafka's data was wiped.
+    std::string topic;    // One topic. It's new if the topic was deleted and created again.
+};
+
+// Asks Kafka for these IDs.
+// Throws std::runtime_error if Kafka can't be reached, or if the topic doesn't exist.
+KafkaIds kafka_ids(const std::string& brokers, const std::string& topic,
+                   std::chrono::milliseconds max_wait);
+
 // A new topic with a unique name, for tests and kafka_check. It's deleted automatically when
 // this object is destroyed, so it's cleaned up even if something fails halfway.
 class TemporaryTopic {

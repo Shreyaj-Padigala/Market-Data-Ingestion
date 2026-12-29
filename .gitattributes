@@ -1,2 +1,5 @@
 # Keep test data exactly as saved: Git on Windows must not change its line endings.
 tests/data/* text eol=lf
+
+# Bash can't run scripts with Windows line endings.
+*.sh text eol=lf

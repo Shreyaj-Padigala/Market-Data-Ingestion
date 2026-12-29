@@ -302,6 +302,26 @@ TEST_F(CleanerTest, CrossedBookIsRejectedUntilTheNextSnapshot) {
     expect_best(9'990, 10'010);
 }
 
+TEST_F(CleanerTest, MissingMessagesMakeTheBookUntrustedUntilTheNextSnapshot) {
+    send_good_snapshot();
+    cleaner_.messages_are_missing();
+    EXPECT_FALSE(cleaner_.book_in_sync());
+    // This update fits the last one we had, but we still don't trust it.
+    EXPECT_EQ(send(update(100, 101, {{9'995, 1}}, {})), MessageOutcome::out_of_sync);
+    EXPECT_EQ(send_trade(1, 10'000), TradeOutcome::unchecked);
+
+    send_good_snapshot();
+    EXPECT_TRUE(cleaner_.book_in_sync());
+    EXPECT_EQ(send(update(100, 101, {{9'995, 1}}, {})), MessageOutcome::accepted);
+}
+
+TEST_F(CleanerTest, MissingMessagesBeforeAnySnapshotChangeNothing) {
+    cleaner_.messages_are_missing();
+    EXPECT_EQ(send(update(0, 1, {}, {})), MessageOutcome::before_snapshot);
+    send_good_snapshot();
+    EXPECT_TRUE(cleaner_.book_in_sync());
+}
+
 TEST_F(CleanerTest, UpdateMayEmptyOneSide) {
     send_good_snapshot();
     EXPECT_EQ(send(update(100, 101, {}, {{10'010, 0}, {10'020, 0}})), MessageOutcome::accepted);
@@ -334,6 +354,25 @@ TEST_F(CleanerTest, OnlyRemembersALimitedNumberOfTradeIds) {
     }
     EXPECT_EQ(send_trade(1, 10'000), TradeOutcome::duplicate_trade);
     EXPECT_EQ(send_trade(0, 10'000), TradeOutcome::accepted);  // Forgotten.
+}
+
+TEST_F(CleanerTest, RejectsTradesFromBeforeARestart) {
+    cleaner_.remember_trade(7);
+    EXPECT_EQ(cleaner_.counts().trades_in, 0u);
+    send_good_snapshot();
+    EXPECT_EQ(send_trade(7, 10'000), TradeOutcome::duplicate_trade);
+    EXPECT_EQ(send_trade(8, 10'000), TradeOutcome::accepted);
+}
+
+// Loading the IDs must leave the cleaner in the same state as seeing the trades did. That
+// includes which ID is forgotten next.
+TEST_F(CleanerTest, LoadedTradeIdsAreForgottenInTheSameOrder) {
+    send_good_snapshot();
+    const auto limit = static_cast<std::int64_t>(Cleaner::kRememberedTrades);
+    for (std::int64_t id = 0; id < limit; ++id) cleaner_.remember_trade(id);
+    EXPECT_EQ(send_trade(limit, 10'000), TradeOutcome::accepted);  // Pushes out 0, the oldest.
+    EXPECT_EQ(send_trade(1, 10'000), TradeOutcome::duplicate_trade);
+    EXPECT_EQ(send_trade(0, 10'000), TradeOutcome::accepted);
 }
 
 TEST_F(CleanerTest, OneBadTradeDoesNotAffectTheOthers) {

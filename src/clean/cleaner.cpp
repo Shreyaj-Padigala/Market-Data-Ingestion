@@ -126,6 +126,11 @@ const CleanResult& Cleaner::process(std::int64_t arrival_us, const ParsedMessage
     return result_;
 }
 
+void Cleaner::messages_are_missing() {
+    // Before the first snapshot there's no book to distrust. Updates are rejected anyway then.
+    if (last_seq_id_) out_of_sync_ = true;
+}
+
 MessageOutcome Cleaner::process_book(const BookUpdate& message) {
     const bool is_snapshot = message.type == BookUpdate::Type::snapshot;
 
