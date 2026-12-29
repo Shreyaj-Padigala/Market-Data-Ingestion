@@ -156,6 +156,54 @@ TEST_F(RecordingTest, MissingFileIsAnError) {
     EXPECT_THROW(RecordingReader reader(folder_ / "missing.txt"), std::runtime_error);
 }
 
+// ---------- One message as one line of text (also used by Kafka) ----------
+
+TEST(LineTest, BuildsTimeSpaceJsonWithoutALineBreak) {
+    EXPECT_EQ(message_to_line(1798390800123456, R"({"a":1})"), R"(1798390800123456 {"a":1})");
+}
+
+TEST(LineTest, RejectsALineBreakInTheJson) {
+    EXPECT_THROW(message_to_line(100, "{\n}"), std::runtime_error);
+}
+
+TEST(LineTest, SplitsAtTheFirstSpaceOnly) {
+    RecordedMessage message;
+    ASSERT_TRUE(line_to_message(R"(100 {"text":"two  spaces"})", message));
+    EXPECT_EQ(message.arrival_us, 100);
+    EXPECT_EQ(message.json, R"({"text":"two  spaces"})");
+}
+
+TEST(LineTest, DamagedLinesAreRefusedAndLeaveTheMessageUnchanged) {
+    for (const std::string line : {
+             "",
+             "100",                       // No JSON.
+             "100 ",
+             "{}",                        // No time.
+             " {}",
+             "0 {}",                      // Not a real time.
+             "-100 {}",
+             "+100 {}",
+             "10x0 {}",
+             "99999999999999999999 {}",   // Too large for 64 bits.
+             "100  {}",                   // Two spaces.
+             "100 {",                     // Cut off.
+             "100 {}\r",                  // A Windows line ending.
+         }) {
+        RecordedMessage message{42, "before"};
+        EXPECT_FALSE(line_to_message(line, message)) << "line: \"" << line << '"';
+        EXPECT_EQ(message.arrival_us, 42) << "line: \"" << line << '"';
+        EXPECT_EQ(message.json, "before") << "line: \"" << line << '"';
+    }
+}
+
+TEST_F(RecordingTest, SavesTheSharedLinePlusALineBreak) {
+    const fs::path path = folder_ / "recording.txt";
+    RecordingWriter writer(path);
+    writer.write(100, R"({"a":1})");
+
+    EXPECT_EQ(read_file(path), message_to_line(100, R"({"a":1})") + "\n");
+}
+
 // ---------- Real BloFin messages ----------
 
 TEST(SampleMessagesTest, ReadsEveryLine) {
@@ -164,4 +212,15 @@ TEST(SampleMessagesTest, ReadsEveryLine) {
 
     EXPECT_EQ(messages.size(), 10u);
     EXPECT_EQ(reader.skipped_lines(), 0u);
+}
+
+TEST(SampleMessagesTest, SplittingAndBuildingALineGivesTheSameText) {
+    std::ifstream file(fs::path(TEST_DATA_DIR) / "sample_messages.txt", std::ios::binary);
+    int lines = 0;
+    for (std::string line; std::getline(file, line); ++lines) {
+        RecordedMessage message;
+        ASSERT_TRUE(line_to_message(line, message));
+        EXPECT_EQ(message_to_line(message.arrival_us, message.json), line);
+    }
+    EXPECT_EQ(lines, 10);
 }

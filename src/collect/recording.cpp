@@ -13,9 +13,29 @@ std::string error_text(int error_number) {
     return std::error_code(error_number, std::generic_category()).message();
 }
 
-// Checks one line and splits it into arrival time and JSON.
-// Returns false if the line is damaged.
-bool parse_line(std::string_view line, RecordedMessage& out) {
+}  // namespace
+
+std::int64_t now_unix_us() {
+    using namespace std::chrono;
+    // In C++20, system_clock counts time since 1970-01-01 UTC.
+    return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+// ---------- One message as one line of text ----------
+
+std::string message_to_line(std::int64_t arrival_us, std::string_view json) {
+    // A line break inside the message would split it over two lines and damage a recording.
+    if (json.find('\n') != std::string_view::npos) {
+        throw std::runtime_error("Message contains a line break, so it can't be saved on one line");
+    }
+
+    std::string line = std::to_string(arrival_us);
+    line += ' ';
+    line += json;
+    return line;
+}
+
+bool line_to_message(std::string_view line, RecordedMessage& out) {
     // The time and the JSON are separated by the first space.
     const auto space = line.find(' ');
     if (space == std::string_view::npos) return false;
@@ -34,14 +54,6 @@ bool parse_line(std::string_view line, RecordedMessage& out) {
     out.arrival_us = arrival_us;
     out.json.assign(json);
     return true;
-}
-
-}  // namespace
-
-std::int64_t now_unix_us() {
-    using namespace std::chrono;
-    // In C++20, system_clock counts time since 1970-01-01 UTC.
-    return duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
 }
 
 // ---------- RecordingWriter ----------
@@ -68,15 +80,8 @@ RecordingWriter::~RecordingWriter() {
 }
 
 void RecordingWriter::write(std::int64_t arrival_us, std::string_view json) {
-    // A line break inside the message would split it over two lines and damage the file.
-    if (json.find('\n') != std::string_view::npos) {
-        throw std::runtime_error("Message contains a line break, so it can't be saved on one line");
-    }
-
     // Build the whole line first, so it goes to the file in a single write.
-    std::string line = std::to_string(arrival_us);
-    line += ' ';
-    line += json;
+    std::string line = message_to_line(arrival_us, json);
     line += '\n';
 
     // fflush hands the data to the operating system now, so it survives if our program
@@ -105,7 +110,7 @@ bool RecordingReader::next(RecordedMessage& out) {
         // e.g. the program crashed mid-write. Treat it as damaged.
         const bool finished = !in_.eof();
 
-        if (finished && parse_line(line, out)) return true;
+        if (finished && line_to_message(line, out)) return true;
         ++skipped_lines_;  // Damaged: count it and try the next line.
     }
     return false;  // No more lines.

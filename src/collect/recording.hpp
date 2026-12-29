@@ -21,6 +21,17 @@ struct RecordedMessage {
 // The current time in microseconds since 1970 UTC.
 std::int64_t now_unix_us();
 
+// These two turn a message into one line of text and back. Recordings and Kafka both use them,
+// so a Kafka message always holds exactly the same text as a line in a recording.
+
+// Builds "<arrival time> <raw JSON>", without a line break at the end.
+// Throws std::runtime_error if the JSON contains a line break, because then it isn't one line.
+std::string message_to_line(std::int64_t arrival_us, std::string_view json);
+
+// Splits a line (without its line break) back into arrival time and JSON.
+// Returns false and leaves `out` unchanged if the line is damaged.
+bool line_to_message(std::string_view line, RecordedMessage& out);
+
 // Saves messages to a new recording file.
 class RecordingWriter {
 public:

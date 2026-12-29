@@ -35,6 +35,12 @@ FetchContent_MakeAvailable(simdjson)
 # Find the system's thread library, which std::jthread needs.
 find_package(Threads REQUIRED)
 
+# Find librdkafka, the library that talks to Kafka. Unlike the ones above, it's installed on the
+# system (sudo apt install librdkafka-dev), so REQUIRED stops the build if it's missing.
+find_path(RDKAFKA_INCLUDE_DIR librdkafka/rdkafkacpp.h REQUIRED)
+find_library(RDKAFKA_LIBRARY rdkafka REQUIRED)        # The library itself, written in C.
+find_library(RDKAFKA_CPP_LIBRARY rdkafka++ REQUIRED)  # Its C++ interface.
+
 # Ask the compiler to warn about likely mistakes in our own code.
 # (Used only on our targets, not on downloaded libraries like IXWebSocket.)
 function(enable_warnings target)
@@ -54,14 +60,19 @@ add_library(market_data STATIC
   src/clean/parser_pool.cpp
   src/collect/blofin_client.cpp
   src/collect/recording.cpp
+  src/queue/kafka_consumer.cpp
+  src/queue/kafka_producer.cpp
+  src/queue/kafka_topics.cpp
 )
 # PUBLIC: programs that link market_data also get these include folders and libraries,
 # because our headers (like blofin_client.hpp) include them.
 target_include_directories(market_data PUBLIC src)
-target_link_libraries(market_data PUBLIC ixwebsocket simdjson::simdjson Threads::Threads)
+target_include_directories(market_data SYSTEM PUBLIC ${RDKAFKA_INCLUDE_DIR})
+target_link_libraries(market_data PUBLIC ixwebsocket simdjson::simdjson Threads::Threads
+  ${RDKAFKA_CPP_LIBRARY} ${RDKAFKA_LIBRARY})
 enable_warnings(market_data)
 
-# Program 1: saves live BloFin data to a recording (Kafka comes later)
+# Program 1: saves live BloFin data to a recording, and can also send it to Kafka.
 add_executable(collector apps/collector.cpp)
 target_link_libraries(collector PRIVATE market_data)
 enable_warnings(collector)
@@ -86,6 +97,11 @@ enable_warnings(clean_report)
 add_executable(cleaner_bench bench/cleaner_bench.cpp)
 target_link_libraries(cleaner_bench PRIVATE market_data)
 enable_warnings(cleaner_bench)
+
+# Program 6: sends a recording through Kafka and checks that it comes back exactly the same.
+add_executable(kafka_check apps/kafka_check.cpp)
+target_link_libraries(kafka_check PRIVATE market_data)
+enable_warnings(kafka_check)
 
 # ---------- Tests ----------
 
@@ -135,11 +151,23 @@ add_executable(cleaner_test tests/cleaner_test.cpp)
 target_link_libraries(cleaner_test PRIVATE market_data GTest::gtest_main)
 enable_warnings(cleaner_test)
 
+# These tests check what happens when Kafka is down, so they don't need it.
+add_executable(kafka_producer_test tests/kafka_producer_test.cpp)
+target_link_libraries(kafka_producer_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(kafka_producer_test)
+
+# These tests need a running Kafka, and are skipped without it.
+add_executable(kafka_test tests/kafka_test.cpp)
+target_link_libraries(kafka_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(kafka_test)
+
 include(GoogleTest)
 gtest_discover_tests(recording_test)
 gtest_discover_tests(parse_number_test)
 gtest_discover_tests(parser_test)
 gtest_discover_tests(order_book_test)
 gtest_discover_tests(cleaner_test)
+gtest_discover_tests(kafka_producer_test PROPERTIES TIMEOUT 120)
+gtest_discover_tests(kafka_test PROPERTIES TIMEOUT 120)
 # If a pool hangs, stop the test after 2 minutes and report it as failed.
 gtest_discover_tests(parser_pool_test PROPERTIES TIMEOUT 120)
