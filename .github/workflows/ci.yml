@@ -20,6 +20,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libssl-dev zlib1g-dev librdkafka-dev
 
+      # Ubuntu doesn't have Arrow and Parquet, so they come from Apache's own repository. The first
+      # package only adds that repository and its key, so apt can check that the rest is really
+      # from Apache. We ask for an exact version, so it never changes by surprise.
+      - name: Install Arrow and Parquet
+        run: |
+          wget -nv https://packages.apache.org/artifactory/arrow/ubuntu/apache-arrow-apt-source-latest-noble.deb
+          sudo apt-get install -y ./apache-arrow-apt-source-latest-noble.deb
+          sudo apt-get update
+          sudo apt-get install -y libarrow-dev=27.0.0-1 libparquet-dev=27.0.0-1
+
       - name: Set up the build
         run: cmake -S . -B build
 

@@ -41,6 +41,12 @@ find_path(RDKAFKA_INCLUDE_DIR librdkafka/rdkafkacpp.h REQUIRED)
 find_library(RDKAFKA_LIBRARY rdkafka REQUIRED)        # The library itself, written in C.
 find_library(RDKAFKA_CPP_LIBRARY rdkafka++ REQUIRED)  # Its C++ interface.
 
+# Find Arrow and Parquet, which save our tables as Parquet files. They're installed on the
+# system too, but from Apache's own repository, because Ubuntu doesn't have them.
+# How to install them: https://arrow.apache.org/install
+find_package(Arrow REQUIRED)
+find_package(Parquet REQUIRED)
+
 # Ask the compiler to warn about likely mistakes in our own code.
 # (Used only on our targets, not on downloaded libraries like IXWebSocket.)
 function(enable_warnings target)
@@ -63,13 +69,15 @@ add_library(market_data STATIC
   src/queue/kafka_consumer.cpp
   src/queue/kafka_producer.cpp
   src/queue/kafka_topics.cpp
+  src/store/parquet_writer.cpp
+  src/store/row_collector.cpp
 )
 # PUBLIC: programs that link market_data also get these include folders and libraries,
 # because our headers (like blofin_client.hpp) include them.
 target_include_directories(market_data PUBLIC src)
 target_include_directories(market_data SYSTEM PUBLIC ${RDKAFKA_INCLUDE_DIR})
 target_link_libraries(market_data PUBLIC ixwebsocket simdjson::simdjson Threads::Threads
-  ${RDKAFKA_CPP_LIBRARY} ${RDKAFKA_LIBRARY})
+  ${RDKAFKA_CPP_LIBRARY} ${RDKAFKA_LIBRARY} Parquet::parquet_shared Arrow::arrow_shared)
 enable_warnings(market_data)
 
 # Program 1: saves live BloFin data to a recording, and can also send it to Kafka.
@@ -102,6 +110,11 @@ enable_warnings(cleaner_bench)
 add_executable(kafka_check apps/kafka_check.cpp)
 target_link_libraries(kafka_check PRIVATE market_data)
 enable_warnings(kafka_check)
+
+# Program 7: converts recordings to Parquet files, without Kafka.
+add_executable(recording_to_parquet apps/recording_to_parquet.cpp)
+target_link_libraries(recording_to_parquet PRIVATE market_data)
+enable_warnings(recording_to_parquet)
 
 # ---------- Tests ----------
 
@@ -151,6 +164,14 @@ add_executable(cleaner_test tests/cleaner_test.cpp)
 target_link_libraries(cleaner_test PRIVATE market_data GTest::gtest_main)
 enable_warnings(cleaner_test)
 
+add_executable(row_collector_test tests/row_collector_test.cpp)
+target_link_libraries(row_collector_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(row_collector_test)
+
+add_executable(parquet_writer_test tests/parquet_writer_test.cpp)
+target_link_libraries(parquet_writer_test PRIVATE market_data GTest::gtest_main)
+enable_warnings(parquet_writer_test)
+
 # These tests check what happens when Kafka is down, so they don't need it.
 add_executable(kafka_producer_test tests/kafka_producer_test.cpp)
 target_link_libraries(kafka_producer_test PRIVATE market_data GTest::gtest_main)
@@ -167,6 +188,8 @@ gtest_discover_tests(parse_number_test)
 gtest_discover_tests(parser_test)
 gtest_discover_tests(order_book_test)
 gtest_discover_tests(cleaner_test)
+gtest_discover_tests(row_collector_test)
+gtest_discover_tests(parquet_writer_test PROPERTIES TIMEOUT 120)
 gtest_discover_tests(kafka_producer_test PROPERTIES TIMEOUT 120)
 gtest_discover_tests(kafka_test PROPERTIES TIMEOUT 120)
 # If a pool hangs, stop the test after 2 minutes and report it as failed.
